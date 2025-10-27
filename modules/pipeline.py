@@ -1,119 +1,12 @@
-import cv2
-import numpy as np
-from pyzbar import pyzbar
 import os
 from pathlib import Path
+import cv2
 
-def crop_image(image):
-    """
-    Обрезает изображение: удаляет верхние 10% и нижние 25%
-    """
-    height, width = image.shape[:2]
-    
-    # Вычисляем границы обрезки
-    top_crop = int(height * 0.1)  # Удаляем верхние 10%
-    bottom_crop = int(height * 0.235)  # Удаляем нижние 25%
-    
-    # Обрезаем изображение
-    cropped = image[top_crop:height-bottom_crop, :]
-    
-    return cropped, (top_crop, bottom_crop)
+from modules.preprocessing import crop_image
+from modules.objects import find_objects_on_white_background, extract_object
+from modules.barcodes import detect_barcodes_on_object
+from modules.visualization import draw_barcode_boxes_on_object
 
-def find_objects_on_white_background(image):
-    """
-    Находит крупные объекты на белом фоне
-    """
-    # Конвертируем в серый
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    
-    # Применяем размытие для уменьшения шума
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    
-    # Бинаризация - находим темные объекты на светлом фоне
-    # Используем адаптивную бинаризацию для лучшего результата
-    binary = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
-                                 cv2.THRESH_BINARY_INV, 11, 2)
-    
-    # Морфологические операции для очистки
-    kernel = np.ones((3, 3), np.uint8)
-    binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
-    binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
-    
-    # Находим контуры
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    
-    # Фильтруем контуры по размеру
-    min_area = (image.shape[0] * image.shape[1]) * 0.01  # Минимум 1% от площади изображения
-    max_area = (image.shape[0] * image.shape[1]) * 0.8   # Максимум 80% от площади изображения
-    
-    objects = []
-    for contour in contours:
-        area = cv2.contourArea(contour)
-        if min_area < area < max_area:
-            # Получаем ограничивающий прямоугольник
-            x, y, w, h = cv2.boundingRect(contour)
-            
-            # Проверяем соотношение сторон (избегаем слишком вытянутых объектов)
-            aspect_ratio = w / h
-            if 0.2 < aspect_ratio < 5.0:
-                objects.append({
-                    'contour': contour,
-                    'bbox': (x, y, w, h),
-                    'area': area
-                })
-    
-    # Сортируем по площади (от большего к меньшему)
-    objects.sort(key=lambda x: x['area'], reverse=True)
-    
-    # Берем максимум 3 объекта
-    return objects[:3], binary
-
-def extract_object(image, bbox, margin=10):
-    """
-    Извлекает объект из изображения с небольшим отступом
-    """
-    x, y, w, h = bbox
-    height, width = image.shape[:2]
-    
-    # Добавляем отступы, но не выходим за границы изображения
-    x_start = max(0, x - margin)
-    y_start = max(0, y - margin)
-    x_end = min(width, x + w + margin)
-    y_end = min(height, y + h + margin)
-    
-    return image[y_start:y_end, x_start:x_end], (x_start, y_start)
-
-def detect_barcodes_on_object(object_image):
-    """
-    Обнаруживает штрих-коды на отдельном объекте
-    """
-    barcodes = pyzbar.decode(object_image)
-    return barcodes
-
-def draw_barcode_boxes_on_object(object_image, barcodes):
-    """
-    Рисует коробки вокруг найденных штрих-кодов на объекте
-    """
-    result_image = object_image.copy()
-    
-    for barcode in barcodes:
-        # Получаем координаты прямоугольника
-        (x, y, w, h) = barcode.rect
-        
-        # Рисуем прямоугольник вокруг штрих-кода
-        cv2.rectangle(result_image, (x, y), (x + w, y + h), (0, 255, 0), 2)
-        
-        # Получаем данные штрих-кода
-        barcode_data = barcode.data.decode("utf-8")
-        barcode_type = barcode.type
-        
-        # Добавляем текст с информацией о штрих-коде
-        text = f"{barcode_type}: {barcode_data}"
-        cv2.putText(result_image, text, (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
-        
-        print(f"Найден штрих-код: {barcode_type} - {barcode_data}")
-    
-    return result_image
 
 def process_image_with_preprocessing(image_path):
     """
@@ -213,6 +106,7 @@ def process_image_with_preprocessing(image_path):
     
     return all_barcodes_info
 
+
 def process_images_in_folder(folder_path):
     """
     Обрабатывает все изображения в папке с предобработкой
@@ -241,20 +135,4 @@ def process_images_in_folder(folder_path):
             for info in barcodes_info:
                 print(f"  - {info['type']}: {info['data']}")
 
-def main():
-    """
-    Основная функция
-    """
-    data_folder = "data"
-    
-    if not os.path.exists(data_folder):
-        print(f"Папка {data_folder} не найдена!")
-        return
-    
-    print("Начинаем обработку изображений с предобработкой...")
-    process_images_in_folder(data_folder)
-    print("\nОбработка завершена!")
-    print("Все промежуточные результаты сохранены в папке data/debug/")
 
-if __name__ == "__main__":
-    main()
