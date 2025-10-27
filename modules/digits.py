@@ -140,14 +140,15 @@ def find_numeric_string_near_barcode(object_image, barcode, debug_dir_path, obje
         text, bin_img, char_boxes = recognize_digits_in_roi(roi)
 
         # Отладка
-        base = f"{debug_dir_path}/05_obj{object_index}_bc{barcode_index}_digits_patch.jpg"
-        _safe_write(base, roi)
-        _safe_write(f"{debug_dir_path}/05_obj{object_index}_bc{barcode_index}_bin_orig.jpg", bin_img)
-        # Визуализация найденных символов
-        vis = roi.copy()
-        for (cx, cy, cw, ch) in char_boxes:
-            cv2.rectangle(vis, (cx, cy), (cx+cw, cy+ch), (0, 0, 255), 1)
-        _safe_write(f"{debug_dir_path}/05_obj{object_index}_bc{barcode_index}_chars.jpg", vis)
+        if debug_dir_path:
+            base = f"{debug_dir_path}/05_obj{object_index}_bc{barcode_index}_digits_patch.jpg"
+            _safe_write(base, roi)
+            _safe_write(f"{debug_dir_path}/05_obj{object_index}_bc{barcode_index}_bin_orig.jpg", bin_img)
+            # Визуализация найденных символов
+            vis = roi.copy()
+            for (cx, cy, cw, ch) in char_boxes:
+                cv2.rectangle(vis, (cx, cy), (cx+cw, cy+ch), (0, 0, 255), 1)
+            _safe_write(f"{debug_dir_path}/05_obj{object_index}_bc{barcode_index}_chars.jpg", vis)
 
         if len(text) > len(best_text):
             best_text = text
