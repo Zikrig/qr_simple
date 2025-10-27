@@ -61,10 +61,12 @@ class BarcodeProcessor:
 
         result_dict = {
             'name': image_name,
+            'source_path': str(Path(image_path).resolve()),
             'codes': {
                 'qr': [],
                 'bar': []
-            }
+            },
+            'final_output_path': None
         }
 
         for i, obj in enumerate(objects):
@@ -119,6 +121,7 @@ class BarcodeProcessor:
 
         if save_final:
             _safewrite(final_output_path, final_result, True)
+            result_dict['final_output_path'] = str(Path(final_output_path).resolve())
 
         return result_dict
 
@@ -155,24 +158,69 @@ class BarcodeProcessor:
 
     def process_folder_with_reports(self, folder_path, save_debug=False, save_final=False, final_output_dir=None):
         from datetime import datetime
-        results = self.process_folder(folder_path, save_debug=save_debug, save_final=save_final, final_output_dir=final_output_dir)
+        import shutil
 
+        # Создаем папку отчета заранее и направляем финальные изображения туда,
+        # чтобы не писать в общий /result корень.
         dt_dir = Path("result") / datetime.now().strftime("%Y%m%d_%H%M%S")
         dt_dir.mkdir(parents=True, exist_ok=True)
+        dt_dir_abs = dt_dir.resolve()
 
-        no_codes = []
-        mismatch = []
-        missing_or_short_label = []
-        others = []
+        # Всегда сохраняем финальные изображения в dt_dir, чтобы потом раскладывать по категориям.
+        results = self.process_folder(
+            folder_path,
+            save_debug=save_debug,
+            save_final=True,
+            final_output_dir=str(dt_dir)
+        )
+
+        # Папки категорий (приоритет: 1) без подписей/короткие, 2) несовпадения, 3) без кодов, 4) прочие)
+        dir_missing = dt_dir / '1_missing_or_short_label'
+        dir_mismatch = dt_dir / '2_mismatch'
+        dir_no_codes = dt_dir / '3_no_codes'
+        dir_others = dt_dir / '4_others'
+        for d in (dir_missing, dir_mismatch, dir_no_codes, dir_others):
+            d.mkdir(parents=True, exist_ok=True)
+
+        def choose_source(res):
+            # используем финал, который уже сохранен в dt_dir; иначе исходник
+            final_p = res.get('final_output_path')
+            if final_p and Path(final_p).exists():
+                return Path(final_p)
+            return Path(res.get('source_path'))
+
+        def place_file(src_path: Path, dst_dir: Path):
+            # если файл уже в dt_dir (финал), переносим; иначе копируем
+            src_res = src_path.resolve()
+            base = src_res.name
+            dst_path = dst_dir / base
+            # Определяем корректно, находится ли файл внутри папки отчета
+            mover = shutil.move if dt_dir_abs in src_res.parents else shutil.copy2
+            if not dst_path.exists():
+                mover(str(src_res), str(dst_path))
+                return str(dst_path)
+            stem = src_res.stem
+            suffix = src_res.suffix
+            k = 1
+            while True:
+                cand = dst_dir / f"{stem}_{k}{suffix}"
+                if not cand.exists():
+                    mover(str(src_res), str(cand))
+                    return str(cand)
+                k += 1
+
+        placed = {
+            'missing_or_short_label': [],
+            'mismatch': [],
+            'no_codes': [],
+            'others': []
+        }
 
         for r in results:
-            name = r['name']
             qr_list = r['codes']['qr']
             bar_list = r['codes']['bar']
-            if len(qr_list) == 0 and len(bar_list) == 0:
-                no_codes.append(name)
-                continue
 
+            has_codes = len(qr_list) > 0 or len(bar_list) > 0
             has_mismatch = any(item.get('sameness') == 'false' for item in bar_list)
             has_missing_or_short = False
             for item in bar_list:
@@ -183,42 +231,21 @@ class BarcodeProcessor:
             if len(bar_list) > 0 and all(len(str(b.get('label') or '')) == 0 for b in bar_list):
                 has_missing_or_short = True
 
-            if has_mismatch:
-                mismatch.append(name)
-            elif has_missing_or_short:
-                missing_or_short_label.append(name)
+            src = choose_source(r)
+
+            # Приоритет: СНАЧАЛА без подписей/короткие, потом несовпадения, потом без кодов, потом прочие
+            if has_missing_or_short:
+                placed['missing_or_short_label'].append(place_file(src, dir_missing))
+            elif has_mismatch:
+                placed['mismatch'].append(place_file(src, dir_mismatch))
+            elif not has_codes:
+                placed['no_codes'].append(place_file(src, dir_no_codes))
             else:
-                others.append(name)
-
-        # Уникализация списков перед записью
-        def _unique(seq):
-            out = []
-            s = set()
-            for x in seq:
-                if x in s:
-                    continue
-                s.add(x)
-                out.append(x)
-            return out
-
-        def _write_list(fname, items):
-            p = dt_dir / fname
-            uniq = _unique(items)
-            with open(p, 'w', encoding='utf-8') as f:
-                for it in uniq:
-                    f.write(f"{it}\n")
-
-        _write_list('1_no_codes.txt', no_codes)
-        _write_list('2_mismatch.txt', mismatch)
-        _write_list('3_missing_or_short_label.txt', missing_or_short_label)
-        _write_list('4_others.txt', others)
+                placed['others'].append(place_file(src, dir_others))
 
         return {
             'datetime_dir': str(dt_dir),
-            'no_codes': no_codes,
-            'mismatch': mismatch,
-            'missing_or_short_label': missing_or_short_label,
-            'others': others,
+            **placed,
             'results': results
         }
 
