@@ -6,6 +6,7 @@ from modules.preprocessing import crop_image
 from modules.objects import find_objects_on_white_background, extract_object
 from modules.barcodes import detect_barcodes_on_object
 from modules.visualization import draw_barcode_boxes_on_object
+from modules.digits import find_numeric_string_near_barcode
 
 
 def process_image_with_preprocessing(image_path):
@@ -69,7 +70,7 @@ def process_image_with_preprocessing(image_path):
             obj_x, obj_y, obj_w, obj_h = obj['bbox']
             obj_offset_x, obj_offset_y = object_offset
             
-            for barcode in barcodes:
+            for j, barcode in enumerate(barcodes, start=1):
                 # Координаты штрих-кода относительно объекта
                 bx, by, bw, bh = barcode.rect
                 
@@ -98,6 +99,25 @@ def process_image_with_preprocessing(image_path):
                     'data': barcode_data,
                     'position': (final_x, final_y, bw, bh)
                 })
+
+                # OCR числовой строки вдоль длинной стороны
+                digits_text, digits_roi = find_numeric_string_near_barcode(
+                    object_image, barcode, str(output_folder), i+1, j
+                )
+                if digits_text:
+                    # Рисуем ROI цифр на финальной картинке (с учетом смещений)
+                    rx, ry, rw, rh = digits_roi
+                    rx_global = obj_offset_x + rx
+                    ry_global = obj_offset_y + ry
+                    rx_final = rx_global
+                    ry_final = ry_global + crop_top
+                    cv2.rectangle(final_result, (rx_final, ry_final), (rx_final + rw, ry_final + rh), (255, 0, 0), 2)
+                    cv2.putText(final_result, digits_text, (rx_final, ry_final - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 0), 2)
+                    all_barcodes_info.append({
+                        'type': 'DIGITS',
+                        'data': digits_text,
+                        'position': (rx_final, ry_final, rw, rh)
+                    })
         else:
             print(f"Штрих-коды на объекте {i+1} не найдены")
     
